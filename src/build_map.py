@@ -327,6 +327,7 @@ SLIDE_PAGE = """<!DOCTYPE html>
          font: 15px/1.4 system-ui, "Segoe UI", Arial, sans-serif; }}
   .vega-embed {{ display: flex !important; flex-direction: column-reverse; width: 100%; height: 100vh; }}
   .vega-embed .chart-wrapper {{ flex: 1; min-height: 0; }}
+  .vega-bindings {{ padding: 0 26px; }}  /* lines up with the map */
   .vega-bind label {{ display: flex; align-items: center; gap: 10px; min-height: 44px; }}
   .vega-bind input[type=range] {{ flex: 1; max-width: 320px; height: 32px; accent-color: {accent}; }}
   #vg-tooltip-element {{ pointer-events: none; }}
