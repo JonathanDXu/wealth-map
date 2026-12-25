@@ -4,7 +4,12 @@ Which U.S. labor markets kept up with national wealth from 1960 to 2020, and whi
 
 ![Maps of relative wealth in 1960, 1980, 2000 and 2020](figures/1_maps.png)
 
-Open `output/wealth_map.html` in a browser for the interactive map. It needs an internet connection.
+Open `output/wealth_map.html` in a browser for the interactive page. It needs an internet connection. You can:
+
+- play the years from 1960 to 2020
+- find an area by name, and compare it with a second one
+- switch the map between relative wealth, change since 1960, the Gini index and the share held by the richest 10%
+- see every area in 1960 against any later year, linked to the map
 
 ## What the data shows
 
@@ -28,6 +33,7 @@ The last two can both be true: old gaps shrank, while places rose or fell for re
 - **Persistence:** the Spearman rank correlation between a zone's relative wealth in the first and last year.
 - **Catch-up:** β from a regression of ln(R in 2020 / R in the starting year) on ln(R in the starting year). Below zero means poorer zones gained ground on average.
 - **Spread:** the standard deviation of ln(R) across zones.
+- **Inequality:** the wealth Gini index and the share held by the richest 10%, as published by the authors. The page shows them but the findings above don't use them.
 - **Uncertainty:** 95% BCa bootstrap intervals from 5,000 resamples of zones.
 - **Checks:** every result is repeated with zones weighted by households, and with zones that share an estimate counted once. All versions are in `data/processed/results.csv`.
 
@@ -71,10 +77,12 @@ python -m pytest
 
 | Step | What it makes |
 |---|---|
-| `prepare.py` | `data/processed/wealth_by_zone.csv` and `zones.geojson` |
+| `prepare.py` | `data/processed/wealth_by_zone.csv`, `national.csv` and `zones.geojson` |
 | `analyze.py` | `data/processed/results.csv` |
 | `figures.py` | Four figures in `figures/`, each as PNG and SVG |
 | `build_map.py` | `output/wealth_map.html`, and `output/wealth_map_slide.html`, a map-only version to show inside another page |
+
+Altair draws the charts. `src/controls.js` holds the JavaScript for the search, slider and play button, and `build_map.py` copies it into the pages.
 
 ## Citation and licenses
 
@@ -85,4 +93,4 @@ Suss, J., Kemeny, T. and Connor, D. S. (2024). GEOWEALTH-US: Spatial wealth ineq
 - **Zone names:** USDA Economic Research Service, a U.S. government source.
 - **Article:** CC BY 4.0.
 
-This project was built in Python.
+This project was built in Python, with a small JavaScript file for the page controls.

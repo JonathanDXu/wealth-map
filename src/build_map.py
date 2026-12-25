@@ -1,7 +1,11 @@
-"""Phase 4: build the interactive map as one HTML page, plus a small map-only version.
+"""Phase 4: build the interactive page, plus a small map-only version.
 
 Run from the project folder, after analyze.py:  python src/build_map.py
+
+Altair draws the charts. src/controls.js runs the search, slider and play button.
 """
+
+import json
 
 import altair as alt
 import geopandas as gpd
@@ -9,18 +13,44 @@ import pandas as pd
 from shapely.geometry import MultiPolygon
 from shapely.geometry.polygon import orient
 
-from figures import COLOR_STEPS, GREEN, GRID, MUTED, NO_DATA, TEXT, get_estimate
+from figures import COLOR_STEPS, DARK_GREEN, GREEN, GRID, MUTED, NO_DATA, TEXT, get_estimate
 from prepare import PROCESSED, PROJECT
 
 OUTPUT = PROJECT / "output" / "wealth_map.html"
 SLIDE = PROJECT / "output" / "wealth_map_slide.html"  # small enough to show inside another page
+CONTROLS = PROJECT / "src" / "controls.js"
 YEARS = list(range(1960, 2021, 10))
-HOUSTON = 32000
+COMPARE = "#A16207"  # dark gold, for the second area
+BAND = "#E4EBDD"
 
-# The same scale as the static maps: 40 to 200, with 100 halfway through the colors.
-COLOR_SCALE = alt.Scale(
-    domain=[40, 64, 88, 120, 160, 200], range=COLOR_STEPS, interpolate="rgb", clamp=True
-)
+# The four views. Each keeps one fixed color scale for every year, with "mid"
+# halfway through the colors. Values past the ends get the end color.
+METRICS = {
+    "rel": {
+        "label": "Wealth compared with the nation", "low": 40, "mid": 100, "high": 200,
+        "ticks": [40, 70, 100, 150, 200], "title": "Relative wealth (national median = 100)",
+        "trend": "Relative wealth over time",
+        "note": "Dashed line: national median. Shaded: the middle half of areas.",
+    },
+    "change": {
+        "label": "Change since 1960", "low": -80, "mid": 0, "high": 80,
+        "ticks": [-80, -40, 0, 40, 80], "title": "Change in relative wealth since 1960 (points)",
+        "trend": "Change in relative wealth since 1960",
+        "note": "Dashed line: kept pace with the nation. Shaded: the middle half of areas.",
+    },
+    "gini": {
+        "label": "Inequality within each area (Gini index)", "low": 0.60, "mid": 0.72, "high": 0.84,
+        "ticks": [0.60, 0.66, 0.72, 0.78, 0.84], "title": "Wealth Gini index (higher means more unequal)",
+        "trend": "Wealth Gini index over time",
+        "note": "Dashed line: the whole nation. Shaded: the middle half of areas.",
+    },
+    "top10": {
+        "label": "Share of wealth held by the richest 10%", "low": 0.40, "mid": 0.55, "high": 0.70,
+        "ticks": [0.40, 0.47, 0.55, 0.63, 0.70], "title": "Share of each area's wealth held by its richest 10%",
+        "trend": "Share held by the richest 10% over time",
+        "note": "Dashed line: the whole nation. Shaded: the middle half of areas.",
+    },
+}
 
 
 # --- Data for the page -------------------------------------------------------
@@ -32,191 +62,223 @@ def make_clockwise(shape):
     return orient(shape, -1.0)
 
 
-def build_map_data(table, shapes):
-    """One map shape per zone, with a column per year: rel_1960, med_1960, ..."""
-    relative = table.pivot(index="czone", columns="year", values="relative_wealth").round(3)
-    median = table.pivot(index="czone", columns="year", values="median").round(0)
-    wide = relative.add_prefix("rel_").join(median.add_prefix("med_")).reset_index()
-
+def build_shapes(table, shapes):
+    """One map shape per zone, with its ID and name."""
     names = table[["czone", "name"]].drop_duplicates()
-    zones = shapes.merge(names, on="czone").merge(wide, on="czone")
+    zones = shapes.merge(names, on="czone")
     zones["geometry"] = zones.geometry.apply(make_clockwise)
-
-    # to_geo_dict turns missing 1960 values into null, which the map shows as gray.
-    # InlineData lets Altair store the shapes once, however often they are used.
-    return alt.InlineData(values=zones.to_geo_dict()["features"])
+    return zones.to_geo_dict()["features"]
 
 
-def build_trend_data(table):
-    """One row per zone and year, for the line chart."""
-    trend = table[["czone", "name", "year", "relative_wealth", "median"]]
-    return trend.round({"relative_wealth": 3, "median": 0})
+def build_values(table):
+    """One row per zone and year, with every number the page shows."""
+    values = table[["czone", "year"]].copy()
+    values["id"] = table["czone"].astype(str) + "-" + table["year"].astype(str)
+    values["rel"] = table["relative_wealth"].round(3)
+    values["med"] = table["median"].round(0)
+    # 1 = wealthiest. Zones that share an estimate share a rank.
+    values["rank"] = table.groupby("year")["relative_wealth"].rank(ascending=False, method="min").astype(int)
+    start = table[table["year"] == 1960].set_index("czone")["relative_wealth"]
+    values["start"] = table["czone"].map(start).round(3)
+    values["change"] = (table["relative_wealth"] - table["czone"].map(start)).round(3)
+    values["gini"] = table["gini"].round(4)
+    values["top10"] = table["top10"].round(4)
+    return values
 
 
-# --- The chart ---------------------------------------------------------------
+def build_typical(values, national):
+    """For each view and year: the middle half of zones, and the nation."""
+    nation = national.set_index("year")
+    lines = {"rel": 100, "change": 0, "gini": nation["national_gini"], "top10": nation["national_top10"]}
+    parts = []
+    for metric, line in lines.items():
+        by_year = values.groupby("year")[metric]
+        part = pd.DataFrame({"lower": by_year.quantile(0.25), "upper": by_year.quantile(0.75)}).round(4)
+        part["nation"] = line
+        parts.append(part.reset_index().assign(view=metric))
+    return pd.concat(parts)
 
-def select_zone(**options):
-    """Clicking a zone selects it. Houston is selected first.
 
-    By default a double-click clears the selection, and an empty selection means
-    "every zone", which would draw 741 names on top of each other. clear=False and
-    empty=False turn both off.
+def to_records(table):
+    """Rows as plain dictionaries, with missing values as None."""
+    return json.loads(table.to_json(orient="records"))
+
+
+# --- The charts --------------------------------------------------------------
+# controls.js sets these parameters: the year, the view, areas a and b, and the
+# ends and middle of the color scale.
+
+def make_params():
+    start = METRICS["rel"]
+    return [
+        alt.param(name="yr", value=2020), alt.param(name="metric", value="rel"),
+        alt.param(name="a", value=32000), alt.param(name="b", value=-1),
+        alt.param(name="low", value=start["low"]), alt.param(name="mid", value=start["mid"]),
+        alt.param(name="high", value=start["high"]),
+    ]
+
+
+def pick_view(prefix=""):
+    """A chart expression for the current view's column.
+
+    It names every column, because the charts can't tell that the shorter
+    datum[metric] depends on them, and would keep showing old values.
     """
-    return alt.selection_point(
-        name="zone", fields=["czone"], value=[{"czone": HOUSTON}], on="click", toggle=False,
-        clear=False, empty=False, **options
-    )
+    rel, change, gini, top10 = [f"datum.{prefix}{view}" for view in ["rel", "change", "gini", "top10"]]
+    return f"(metric === 'rel' ? {rel} : metric === 'change' ? {change} : metric === 'gini' ? {gini} : {top10})"
 
 
-def build_map(map_data, zone, small, legend_width):
-    """The colored map with its year slider, and the selected zone's data."""
-    year = alt.param(
-        name="yr", value=2020,
-        bind=alt.binding_range(min=1960, max=2020, step=10, name="Year "),
-    )
-
-    # Map shapes keep their values under "properties". Copy out the ones needed
-    # for the year on the slider.
-    base = (
-        alt.Chart(map_data)
-        .transform_calculate(
-            czone="datum.properties.czone",
-            name="datum.properties.name",
-            relative="datum.properties['rel_' + yr]",
-            median="datum.properties['med_' + yr]",
-        )
-        .transform_calculate(
-            year_text="'' + yr",
-            relative_text="isValid(datum.relative) ? format(datum.relative, '.0f') : 'No data'",
-            median_text="isValid(datum.median) ? format(datum.median, '$,.0f') : 'No data'",
-        )
-    )
-    colors = (
-        # invalid="show" keeps zones without data on the map. Their gray is set in
-        # configure_scale below.
-        base.mark_geoshape(stroke="white", strokeWidth=0.1 if small else 0.15, invalid="show")
-        .encode(
-            color=alt.Color(
-                "relative:Q", scale=COLOR_SCALE,
-                legend=alt.Legend(
-                    title="Relative wealth (national median = 100)", orient="bottom",
-                    direction="horizontal", gradientLength=legend_width, titleLimit=legend_width + 80,
-                    values=[40, 70, 100, 150, 200],
-                    labelExpr="datum.value == 40 ? '40 or less' : "
-                              "datum.value == 200 ? '200 or more' : datum.label",
-                ),
-            ),
-            tooltip=[
-                alt.Tooltip("name:N", title="Zone"),
-                alt.Tooltip("year_text:N", title="Year"),
-                alt.Tooltip("relative_text:N", title="Relative wealth"),
-                alt.Tooltip("median_text:N", title="Median wealth (2019 dollars)"),
-            ],
-        )
-        .add_params(year, zone)
-    )
-    # A white line under the black one keeps the outline visible on dark green.
-    selected_shape = base.transform_filter(zone)
-    halo = selected_shape.mark_geoshape(filled=False, stroke="white", strokeWidth=2.4 if small else 2.5)
-    outline = selected_shape.mark_geoshape(
-        filled=False, stroke=TEXT, strokeWidth=1
-    )
-    # The selected zone's values in words, because touchscreens have no tooltips.
-    selected_values = selected_shape.transform_calculate(
-        summary="datum.year_text + ': ' + (isValid(datum.relative) ? "
-                "datum.relative_text + ' (median wealth ' + datum.median_text + ')' : 'No data')"
-    )
-    return alt.layer(colors, halo, outline).project("albersUsa"), selected_values
-
-
-def set_style(chart):
+def write_value(value):
+    """A chart expression that writes a number in the current view's format."""
     return (
-        chart
-        .configure(font="system-ui, Segoe UI, Arial, sans-serif", background="white")
+        f"(metric === 'top10' ? format({value}, '.0%') : metric === 'gini' ? format({value}, '.2f') : "
+        f"abs({value}) < 0.5 ? '0' : replace(format({value}, metric === 'change' ? '+.0f' : '.0f'), '-', '\u2212'))"
+    )
+
+
+# The hover box: the area, the year, and only the numbers this view needs.
+TOOLTIP = alt.expr(
+    "isValid(datum.rel) ? ("
+    "metric === 'rel' ? {'Area': datum.name, 'Year': '' + yr, 'Relative wealth': format(datum.rel, '.0f'), "
+    "'Median wealth': format(datum.med, '$,.0f')} : "
+    "metric === 'change' ? {'Area': datum.name, 'Year': '' + yr, 'Change since 1960': isValid(datum.change) ? "
+    + write_value("datum.change") + " + ' points' : 'No data', 'Relative wealth': format(datum.rel, '.0f')} : "
+    "metric === 'gini' ? {'Area': datum.name, 'Year': '' + yr, 'Gini index': format(datum.gini, '.2f')} : "
+    "{'Area': datum.name, 'Year': '' + yr, 'Richest 10% hold': format(datum.top10, '.0%')}"
+    ") : {'Area': datum.name, 'Year': '' + yr, 'Value': 'No data'}"
+)
+
+
+def set_style(chart, height="container"):
+    """Every chart stretches to fill its place on the page."""
+    return (
+        chart.properties(width="container", height=height)
+        .configure(font="system-ui, Segoe UI, Arial, sans-serif", background="transparent")
         .configure_view(stroke=None)
         .configure_scale(invalid={"color": {"value": NO_DATA}})
         .configure_axis(labelFontSize=12, titleFontSize=12, titleFontWeight="normal",
                         labelColor=MUTED, titleColor=MUTED, gridColor=GRID, domainColor=GRID,
                         tickColor=GRID)
-        .configure_legend(labelFontSize=12, titleFontSize=12, titleFontWeight="normal",
-                          labelColor=MUTED, titleColor=MUTED, gradientThickness=12)
     )
 
 
-def build_chart(map_data, trend, width):
-    """A map above a line chart, linked by the selected zone."""
-    small = width < 500
-
-    # The dropdown and clicks on the map both set the same selected zone.
-    zones = trend[["czone", "name"]].drop_duplicates().sort_values("name")
-    zone = select_zone(bind=alt.binding_select(
-        options=zones["czone"].tolist(), labels=zones["name"].tolist(), name="Zone "
-    ))
-    zone_map, selected_values = build_map(map_data, zone, small, legend_width=width - 80)
-    zone_map = zone_map.properties(width=width, height=round(width * 0.62))
-    values = selected_values.mark_text(align="left", fontSize=14, color=TEXT).encode(
-        x=alt.value(0), y=alt.value(-32), text="summary:N"
+def build_map():
+    base = (
+        alt.Chart(alt.NamedData("zones"))
+        .transform_calculate(
+            czone="datum.properties.czone", name="datum.properties.name",
+            id="datum.properties.czone + '-' + yr",
+        )
+        .transform_lookup(
+            lookup="id",
+            from_=alt.LookupData(alt.NamedData("values"), key="id",
+                                 fields=["rel", "med", "change", "gini", "top10"]),
+        )
+        # Turn the shown value into a place on the color scale, from 0 to 1.
+        .transform_calculate(shown=pick_view())
+        .transform_calculate(
+            place="!isValid(datum.shown) ? null : datum.shown < mid ? (datum.shown - low) / (mid - low) / 2 "
+                  ": 0.5 + (datum.shown - mid) / (high - mid) / 2"
+        )
     )
+    steps = [i / (len(COLOR_STEPS) - 1) for i in range(len(COLOR_STEPS))]
+    # invalid="show" keeps zones without data on the map, in the gray set above.
+    colors = base.mark_geoshape(
+        stroke="white", strokeWidth=0.15, invalid="show", tooltip=TOOLTIP
+    ).encode(
+        color=alt.Color("place:Q", legend=None, scale=alt.Scale(
+            domain=steps, range=COLOR_STEPS, interpolate="rgb", clamp=True))
+    )
+    layers = [colors]
+    for area, color in [("b", COMPARE), ("a", TEXT)]:
+        # A white line under the colored one keeps the outline visible anywhere.
+        chosen = base.transform_filter(f"datum.czone === {area}")
+        layers.append(chosen.mark_geoshape(filled=False, stroke="white", strokeWidth=3.5))
+        layers.append(chosen.mark_geoshape(filled=False, stroke=color, strokeWidth=1.5))
+    return set_style(alt.layer(*layers).project("albersUsa").add_params(*make_params()))
 
-    # Line chart for the selected zone.
-    selected = alt.Chart(trend).transform_filter(zone)
-    x = alt.X("year:Q", title=None, scale=alt.Scale(domain=[1960, 2020]),
+
+def build_trend():
+    """The chosen areas over time, against the nation and the middle half of zones."""
+    x = alt.X("year:Q", title=None, scale=alt.Scale(domain=[1957, 2023], nice=False),
               axis=alt.Axis(values=YEARS, format="d", grid=False))
-    y = alt.Y("relative_wealth:Q", title="Relative wealth", scale=alt.Scale(zero=True))
+
+    def y(field):
+        return alt.Y(field, title=None, scale=alt.Scale(zero=False, padding=14),
+                     axis=alt.Axis(tickCount=5, labelExpr=write_value("datum.value")))
+
+    typical = alt.Chart(alt.NamedData("typical")).transform_filter("datum.view === metric")
+    band = typical.mark_area(color=BAND).encode(x=x, y=y("lower:Q"), y2="upper:Q")
+    nation = typical.mark_line(color=MUTED, strokeDash=[6, 4], strokeWidth=1.5).encode(x=x, y=y("nation:Q"))
+    chosen_year = typical.transform_filter("datum.year === yr").mark_rule(color="#c4c4c4").encode(x=x)
+
+    areas = (
+        alt.Chart(alt.NamedData("values"))
+        .transform_filter("datum.czone === a || datum.czone === b")
+        .transform_calculate(value=pick_view(), area="datum.czone === a ? 'a' : 'b'",
+                             other="(datum.czone === a ? b : a) + '-' + datum.year")
+        .transform_filter("isValid(datum.value)")
+    )
+    color = alt.Color("area:N", legend=None, scale=alt.Scale(domain=["a", "b"], range=[DARK_GREEN, COMPARE]))
+    line = areas.mark_line(strokeWidth=2.5).encode(x=x, y=y("value:Q"), color=color)
+    dots = areas.mark_circle(opacity=1, stroke="white").encode(
+        x=x, y=y("value:Q"), color=color,
+        size=alt.condition("datum.year === yr", alt.value(190), alt.value(65)),
+    )
+    # With two areas, the higher one is labeled above its line and the lower one below.
+    labeled = areas.transform_lookup(
+        lookup="other", from_=alt.LookupData(alt.NamedData("values"), key="id", fields=["rel", "change", "gini", "top10"]),
+        as_=["o_rel", "o_change", "o_gini", "o_top10"],
+    ).transform_calculate(
+        text=write_value("datum.value"), rival=pick_view("o_"),
+    ).transform_calculate(
+        below="isValid(datum.rival) && (datum.value < datum.rival || "
+              "(datum.value === datum.rival && datum.area === 'b'))",
+    )
+    labels = []
+    for test, dy in [("!datum.below", -14), ("datum.below", 16)]:
+        label = labeled.transform_filter(test).encode(x=x, y=y("value:Q"), text="text:N")
+        # A white copy underneath keeps the number readable where a line crosses it.
+        labels.append(label.mark_text(dy=dy, fontSize=12, fontWeight="bold", stroke="white", strokeWidth=4))
+        labels.append(label.mark_text(dy=dy, fontSize=12, fontWeight="bold").encode(color=color))
+    return set_style(alt.layer(band, nation, chosen_year, line, dots, *labels).add_params(*make_params()))
+
+
+def build_scatter():
+    """Every zone in 1960 against the chosen year, linked to the map."""
+    limits = alt.Scale(type="log", domain=[17, 600], nice=False)
+    ticks = [25, 50, 100, 200, 400]
+    x = alt.X("start:Q", title="Relative wealth in 1960", scale=limits, axis=alt.Axis(values=ticks, format="d"))
+    y = alt.Y("rel:Q", title="Relative wealth in chosen year", scale=limits, axis=alt.Axis(values=ticks, format="d"))
+    dots = (
+        alt.Chart(alt.NamedData("values"))
+        .transform_filter("datum.year === yr && isValid(datum.start)")
+        .transform_lookup(lookup="czone", from_=alt.LookupData(alt.NamedData("names"), key="czone", fields=["name"]))
+    )
     tooltip = [
-        alt.Tooltip("name:N", title="Zone"),
-        alt.Tooltip("year:Q", title="Year", format="d"),
-        alt.Tooltip("relative_wealth:Q", title="Relative wealth", format=".0f"),
-        alt.Tooltip("median:Q", title="Median wealth (2019 dollars)", format="$,.0f"),
+        alt.Tooltip("name:N", title="Area"), alt.Tooltip("start:Q", title="1960", format=".0f"),
+        alt.Tooltip("rel:Q", title="Chosen year", format=".0f"),
     ]
-    national = alt.Chart(pd.DataFrame({"level": [100]})).mark_rule(
+    diagonal = alt.Chart(pd.DataFrame({"start": [17, 600], "rel": [17, 600]})).mark_line(
         color=MUTED, strokeDash=[6, 4], strokeWidth=1.5
-    ).encode(y="level:Q")
-    national_label = alt.Chart(
-        pd.DataFrame({"text": ["Dashed line: national median = 100"]})
-    ).mark_text(align="left", fontSize=12, color=MUTED).encode(
-        x=alt.value(0), y=alt.value(-14), text="text:N"
-    )
-    line = selected.mark_line(color=GREEN, strokeWidth=2.5).encode(x=x, y=y)
-    points = selected.mark_circle(color=GREEN, size=70, opacity=1).encode(x=x, y=y, tooltip=tooltip)
-    current = selected.transform_filter("datum.year == yr").mark_circle(
-        color=GREEN, size=190, opacity=1, stroke="white", strokeWidth=2
-    ).encode(x=x, y=y, tooltip=tooltip)
-    name = selected.transform_filter("datum.year == 2020").mark_text(
-        align="left", fontSize=16, fontWeight="bold", color=TEXT
-    ).encode(x=alt.value(0), y=alt.value(-52), text="name:N")
-    trend_chart = alt.layer(national, line, points, current, national_label, values, name).properties(
-        width=width - 60, height=200 if small else 240
-    )
-
-    return set_style(
-        alt.vconcat(zone_map, trend_chart, spacing=30, center=True)
-        .resolve_scale(color="independent")  # keeps the color key next to the map
-    )
+    ).encode(x=x, y=y)
+    everyone = dots.mark_circle(color=GREEN, size=30, opacity=0.4).encode(x=x, y=y, tooltip=tooltip)
+    layers = [diagonal, everyone]
+    for area, color in [("b", COMPARE), ("a", DARK_GREEN)]:
+        chosen = dots.transform_filter(f"datum.czone === {area}")
+        layers.append(chosen.mark_circle(color=color, size=190, opacity=1, stroke="white", strokeWidth=2)
+                      .encode(x=x, y=y, tooltip=tooltip))
+    return set_style(alt.layer(*layers).add_params(*make_params()))
 
 
-def build_slide_chart(map_data):
-    """Only the map, which stretches to fill the space it is given."""
-    zone_map, selected_values = build_map(map_data, select_zone(), small=True, legend_width=230)
-    name = selected_values.mark_text(
-        align="left", fontSize=16, fontWeight="bold", color=TEXT
-    ).encode(x=alt.value(0), y=alt.value(-34), text="name:N")
-    values = selected_values.mark_text(align="left", fontSize=14, color=TEXT).encode(
-        x=alt.value(0), y=alt.value(-14), text="summary:N"
-    )
-    return set_style(alt.layer(zone_map, name, values).properties(
-        width="container", height="container", padding={"left": 2, "right": 2, "top": 2, "bottom": 2}
-    ))
+def build_script(specs, data):
+    """Everything controls.js needs, followed by controls.js itself."""
+    page = {"specs": specs, "data": data, "metrics": METRICS}
+    text = json.dumps(page, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    return f"const PAGE = {text};\n{CONTROLS.read_text(encoding='utf-8')}"
 
 
-def chart_html(chart, div_id):
-    # SVG makes each zone a real page element, so phones can tap it.
-    return chart.to_html(
-        fullhtml=False, output_div=div_id, embed_options={"actions": False, "renderer": "svg"}
-    )
-
-
-# --- The words around the chart ----------------------------------------------
+# --- The words around the charts ---------------------------------------------
 
 def signed(number, digits=2):
     """Write a number with a proper minus sign."""
@@ -247,44 +309,120 @@ their starting point doesn't predict, and that opened new gaps.
 """
 
 
+# Styles and controls that both pages use.
+SHARED_STYLE = """
+  .player { display: flex; align-items: flex-start; gap: 14px; }
+  .player button { font: inherit; font-size: 14px; min-width: 92px; min-height: 40px; cursor: pointer;
+                   color: white; background: #14532D; border: 0; border-radius: 6px; }
+  .player button:hover { background: #15803D; }
+  .player button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #EAB308; outline-offset: 1px; }
+  .slider { flex: 1; max-width: 420px; }
+  .slider input { display: block; width: 100%; height: 24px; margin: 0; accent-color: #15803D; cursor: pointer; }
+  #ticks { display: flex; justify-content: space-between; font-size: 12px; color: #666; }
+  #ticks span { width: 0; display: flex; justify-content: center; }
+  .slider { padding: 0 12px; }
+  #ticks { padding: 0 8px; }
+  #year-now { font-size: 26px; line-height: 40px; font-weight: 700; min-width: 62px; font-variant-numeric: tabular-nums; }
+  .chart { width: 100%; user-select: none; -webkit-user-select: none; }
+  .chart path[aria-roledescription=geoshape], .chart .mark-symbol path { cursor: pointer; }
+  .key { position: relative; max-width: 420px; padding: 0 0 20px; font-size: 12px; color: #666; }
+  .key-bar { height: 12px; margin-top: 4px; background: linear-gradient(to right, COLORS); }
+  #key-ticks span { position: absolute; bottom: 0; transform: translateX(-50%); white-space: nowrap; }
+  #key-ticks span:first-child { transform: none; }
+  #key-ticks span:last-child { transform: translateX(-100%); }
+  .under-map { display: flex; justify-content: space-between; align-items: flex-end; gap: 4px 20px; flex-wrap: wrap; }
+  .key { flex: 1 1 260px; }
+  #no-data { font-size: 11px; color: #8a8a8a; }
+  @media (max-width: 420px) {
+    #ticks span:nth-child(even), #key-ticks span:nth-child(even) { visibility: hidden; }
+  }
+  [hidden] { display: none !important; }
+  /* On touchscreens a tooltip can get stuck; the values are also shown as text. */
+  #vg-tooltip-element { pointer-events: none; }
+  @media (hover: none) { #vg-tooltip-element { display: none; } }
+""".replace("COLORS", ", ".join(COLOR_STEPS))
+
+LIBRARIES = "\n".join(
+    f'<script src="https://cdn.jsdelivr.net/npm/{name}"></script>'
+    for name in ["vega@6", "vega-lite@6.4.1", "vega-embed@7"]
+)
+
+PLAYER = """<div class="player">
+<button type="button" id="play">\u25B6 Play</button>
+<div class="slider"><input type="range" id="year" min="1960" max="2020" step="10" value="2020" aria-label="Year"><div id="ticks" aria-hidden="true"></div></div>
+<output id="year-now" for="year"></output>
+</div>"""
+
+UNDER_MAP = """<div class="under-map">
+<div class="key"><span id="key-title"></span><div class="key-bar"></div><div id="key-ticks"></div></div>
+<span id="no-data">Gray: 13 Alaska and Hawaii areas without 1960 data</span>
+</div>"""
+
+
+def build_figure(label, field):
+    return (
+        f'<div><dt>{label}</dt><dd data-area="a" data-field="{field}"></dd>'
+        f'<dd class="second" data-area="b" data-field="{field}"></dd></div>'
+    )
+
+
+FIGURES = "\n".join(build_figure(label, field) for label, field in [
+    ("Relative wealth", "rel"), ("Median wealth", "med"), ("Rank (1 = wealthiest)", "rank"),
+    ("Points since 1960", "change"), ("Gini index", "gini"), ("Richest 10% hold", "top10"),
+])
+
 PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sixty Years of American Wealth</title>
+{libraries}
 <style>
-  body {{ margin: 0; background: white; color: #191919; line-height: 1.55;
-         font: 16px/1.55 system-ui, "Segoe UI", Arial, sans-serif; }}
-  main {{ max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }}
+  body {{ margin: 0; background: white; color: #191919; font: 16px/1.55 system-ui, "Segoe UI", Arial, sans-serif; }}
+  main {{ max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }}
   h1 {{ font-size: 1.9rem; line-height: 1.2; margin: 0 0 8px; }}
   h2 {{ font-size: 1.3rem; margin: 40px 0 8px; }}
   h3 {{ font-size: 1.05rem; margin: 20px 0 4px; }}
   p {{ margin: 0 0 12px; max-width: 70ch; }}
   .limit, .note {{ color: #595959; }}
   .limit {{ display: block; margin-top: 4px; }}
-  .no-data {{ display: inline-block; width: 14px; height: 14px; background: {no_data}; vertical-align: -2px; }}
-
-  /* Show the slider and dropdown above the map, large enough to tap. */
-  .vega-embed {{ flex-direction: column-reverse; }}
-  .vega-bindings {{ display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 12px 0; }}
-  .vega-bind label {{ display: flex; align-items: center; gap: 8px; min-height: 40px; }}
-  .vega-bind input[type=range] {{ width: 180px; height: 28px; accent-color: {accent}; }}
-  .vega-bind select {{ font: inherit; padding: 6px; max-width: 240px; }}
-
-  /* Let taps reach the map through the tooltip. */
-  .vega-embed {{ user-select: none; -webkit-user-select: none; }}  /* no blue highlight on double-clicks */
-  #vg-tooltip-element {{ pointer-events: none; }}
-  /* On touchscreens a tooltip can get stuck; the values are above the trend. */
-  @media (hover: none) {{ #vg-tooltip-element {{ display: none; }} }}
-
-  /* One layout for computers and one for phones. The unused one is hidden this
-     way because "display: none" would also blank the other layout's color key. */
-  .phone {{ position: absolute; visibility: hidden; width: 0; height: 0; overflow: hidden; }}
-  @media (max-width: 799px) {{
-    .computer {{ position: absolute; visibility: hidden; width: 0; height: 0; overflow: hidden; }}
-    .phone {{ position: static; visibility: visible; width: auto; height: auto; overflow: visible; }}
-    #vg-tooltip-element {{ left: 8px !important; }}
+{shared}
+  .choices {{ display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: 12px 16px; margin: 18px 0 14px; }}
+  .choices label {{ display: block; font-size: 13px; color: #595959; margin-bottom: 3px; }}
+  .choices input, .choices select {{ box-sizing: border-box; width: 100%; height: 40px; font: inherit; font-size: 15px;
+    padding: 0 10px; color: #191919; background: white; border: 1px solid #b5b5b5; border-radius: 6px; }}
+  .choices div {{ position: relative; }}
+  #clear-b {{ position: absolute; right: 4px; bottom: 4px; width: 32px; height: 32px; font-size: 18px; border: 0;
+             background: white; color: #595959; cursor: pointer; }}
+  #search-message {{ min-height: 1.4em; margin: 0; font-size: 13px; color: #9A3412; }}
+  #map {{ aspect-ratio: 1.6; }}
+  .areas {{ display: flex; flex-wrap: wrap; gap: 2px 24px; margin: 28px 0 10px; font-size: 1.3rem; font-weight: 700; }}
+  .areas span::before {{ content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 50%; background: #14532D; }}
+  .areas .second::before {{ background: {compare}; }}
+  .figures {{ display: grid; grid-template-columns: repeat(6, auto); gap: 14px 20px; margin: 0 0 20px; }}
+  .figures dt {{ font-size: 12px; color: #595959; }}
+  .figures dd {{ margin: 0; font-size: 1.3rem; line-height: 1.3; font-weight: 700; color: #14532D; font-variant-numeric: tabular-nums; }}
+  .figures .second {{ color: {compare}; }}
+  .pair {{ display: grid; grid-template-columns: 1.35fr 1fr; gap: 24px 32px; }}
+  .pair > div {{ min-width: 0; }}
+  .pair h3 {{ margin: 0; }}
+  .pair p {{ font-size: 13px; color: #595959; margin: 0 0 6px; min-height: 2.9em; }}
+  #trend, #scatter {{ height: 330px; }}
+  .terms {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px 32px; margin-top: 18px; font-size: 14px; color: #595959; }}
+  .terms p {{ margin: 0; }}
+  .terms strong {{ color: #191919; }}
+  @media (max-width: 760px) {{
+    .choices, .pair, .terms {{ grid-template-columns: 1fr; }}
+    .pair p {{ min-height: 0; }}
+    .figures {{ grid-template-columns: repeat(2, 1fr); }}
+    #trend {{ height: 270px; }}
+  }}
+  @media (max-width: 480px) {{
+    .player {{ gap: 6px; }}
+    .player button {{ min-width: 80px; }}
+    #year-now {{ font-size: 20px; min-width: 46px; }}
+    #ticks {{ font-size: 11px; }}
   }}
 </style>
 </head>
@@ -292,17 +430,41 @@ PAGE = """<!DOCTYPE html>
 <main>
 <h1>Sixty Years of American Wealth</h1>
 <p>Which U.S. labor markets kept up with national wealth from 1960 to 2020, and which fell behind?
-Each area is a commuting zone, a group of counties where people live and work. A value of 100 matches the
-national median household in that year.</p>
-<p class="note">Move the slider to change the year. Click a zone, or choose one from the list, to see its trend.
-<span class="no-data"></span> Gray means no data: {missing} zones in Alaska and Hawaii in 1960.</p>
-<div class="computer">{computer}</div>
-<div class="phone">{phone}</div>
+Press play to watch the years go by, or click any area on the map to see its numbers.</p>
+
+<div class="choices">
+<div><label for="search-a">Find an area</label><input id="search-a" list="area-names" autocomplete="off" placeholder="Type a city"></div>
+<div><label for="search-b">Compare with</label><input id="search-b" list="area-names" autocomplete="off" placeholder="Type a second city"><button type="button" id="clear-b" aria-label="Remove the comparison" hidden>&times;</button></div>
+<div><label for="metric">Show on the map</label><select id="metric">{options}</select></div>
+</div>
+<datalist id="area-names"></datalist>
+{player}
+<p id="search-message" role="status"></p>
+<div id="map" class="chart"></div>
+{under_map}
+
+<div class="areas"><span data-name="a"></span><span class="second" data-name="b" hidden></span></div>
+<dl class="figures">
+{figures}
+</dl>
+<div class="pair">
+<div><h3 id="trend-title"></h3><p id="trend-note"></p><div id="trend" class="chart"></div></div>
+<div><h3>1960 against <span data-year></span></h3><p>Each dot is an area. Above the dashed line, it gained on the nation. Click a dot to choose it.</p><div id="scatter" class="chart"></div></div>
+</div>
+<div class="terms">
+<p><strong>Relative wealth</strong> is an area's median household wealth compared with the national median that year,
+set to 100. A value of 120 means 20% above the nation, and 80 means 20% below.</p>
+<p><strong>Dollar amounts</strong> are in 2019 dollars: they are adjusted for inflation, so 1960 and 2020 can be
+compared fairly.</p>
+<p><strong>The Gini index</strong> measures how unevenly wealth is spread within an area, from 0 (everyone has the
+same) towards 1 (one household has everything).</p>
+<p><strong>Richest 10% hold</strong> is the share of an area's total wealth owned by its richest tenth of
+households.</p>
+</div>
 {findings}
 <h2>Methods and limits</h2>
-<p>Relative wealth is a zone's median household net worth divided by the national median in the same year,
-times 100. Dollar amounts are in 2019 dollars. The map uses 1990 commuting zones, each named after its
-largest place. The findings count every zone equally.</p>
+<p>Each area is a commuting zone, a group of counties where people live and work, named after its largest place.
+Wealth means household net worth. The map uses 1990 commuting zones, and the findings count every zone equally.</p>
 <p>Wealth here is <strong>estimated by a model, not observed</strong>. Values for 1960 to 1980 rely on models
 built from survey data collected from 1989 onward. Small zones have few survey records, so their estimates are
 noisier, and some neighboring zones share one estimate because the census reports them together. These are
@@ -317,6 +479,9 @@ Zone names: USDA Economic Research Service.</p>
 <a href="https://www.gnu.org/licenses/gpl-3.0.html">GPL-3.0 license</a>. For this page, relative wealth was
 calculated from them and the boundaries were simplified.</p>
 </main>
+<script>
+{script}
+</script>
 </body>
 </html>
 """
@@ -329,20 +494,32 @@ SLIDE_PAGE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Relative wealth by commuting zone, 1960 to 2020</title>
+{libraries}
 <style>
-  body {{ margin: 0; background: white; color: #191919; overflow: hidden;
-         font: 15px/1.4 system-ui, "Segoe UI", Arial, sans-serif; }}
-  .vega-embed {{ display: flex !important; flex-direction: column-reverse; width: 100%; height: 100vh; }}
-  .vega-embed .chart-wrapper {{ flex: 1; min-height: 0; }}
-  .vega-bindings {{ padding: 0 26px; }}  /* lines up with the map */
-  .vega-bind label {{ display: flex; align-items: center; gap: 10px; min-height: 44px; }}
-  .vega-bind input[type=range] {{ flex: 1; max-width: 320px; height: 32px; accent-color: {accent}; }}
-  .vega-embed {{ user-select: none; -webkit-user-select: none; }}  /* no blue highlight on double-clicks */
-  #vg-tooltip-element {{ pointer-events: none; }}
-  @media (hover: none) {{ #vg-tooltip-element {{ display: none; }} }}
+  body {{ margin: 0; height: 100vh; display: flex; flex-direction: column; background: white; color: #191919;
+         overflow: hidden; font: 15px/1.4 system-ui, "Segoe UI", Arial, sans-serif; }}
+{shared}
+  #map {{ flex: 1; min-height: 0; }}
+  .area {{ margin: 8px 0 4px; }}
+  .under-map {{ min-height: 52px; }}
+  @media (max-width: 420px) {{
+    .player {{ gap: 4px; }}
+    .player button {{ min-width: 76px; }}
+    #year-now {{ font-size: 18px; min-width: 42px; }}
+    #ticks {{ font-size: 10px; }}
+  }}
 </style>
 </head>
-<body>{chart}</body>
+<body>
+{player}
+<div class="area"><strong data-name="a"></strong><br><span data-area="a" data-field="rel"></span>
+(median wealth <span data-area="a" data-field="med"></span>)</div>
+<div id="map" class="chart"></div>
+{under_map}
+<script>
+{script}
+</script>
+</body>
 </html>
 """
 
@@ -355,22 +532,30 @@ def save_page(path, page):
 
 def main():
     table = pd.read_csv(PROCESSED / "wealth_by_zone.csv")
+    national = pd.read_csv(PROCESSED / "national.csv")
     results = pd.read_csv(PROCESSED / "results.csv")
     shapes = gpd.read_file(PROCESSED / "zones.geojson")
 
-    alt.data_transformers.disable_max_rows()  # Altair stops at 5,000 rows by default
-    map_data = build_map_data(table, shapes)
-    trend = build_trend_data(table)
-    missing = table["czone"].nunique() - (table["year"] == 1960).sum()
+    zones = build_shapes(table, shapes)
+    values = build_values(table)
+    data = {
+        "zones": zones,
+        "values": to_records(values),
+        "typical": to_records(build_typical(values, national)),
+        "names": to_records(table[["czone", "name"]].drop_duplicates()),
+    }
+    specs = {"map": build_map().to_dict(), "trend": build_trend().to_dict(), "scatter": build_scatter().to_dict()}
+    save_page(OUTPUT, PAGE.format(
+        libraries=LIBRARIES, shared=SHARED_STYLE, compare=COMPARE, player=PLAYER, under_map=UNDER_MAP,
+        options="".join(f'<option value="{key}">{view["label"]}</option>' for key, view in METRICS.items()),
+        figures=FIGURES, findings=build_findings(results), script=build_script(specs, data),
+    ))
 
-    page = PAGE.format(
-        computer=chart_html(build_chart(map_data, trend, width=800), "computer-chart"),
-        phone=chart_html(build_chart(map_data, trend, width=320), "phone-chart"),
-        findings=build_findings(results), missing=missing, no_data=NO_DATA, accent=GREEN,
-    )
-    save_page(OUTPUT, page)
+    # The slide needs only the map and two of the numbers.
+    small = {"zones": zones, "values": to_records(values[["czone", "year", "id", "rel", "med"]])}
     save_page(SLIDE, SLIDE_PAGE.format(
-        chart=chart_html(build_slide_chart(map_data), "slide-chart"), accent=GREEN
+        libraries=LIBRARIES, shared=SHARED_STYLE, player=PLAYER, under_map=UNDER_MAP,
+        script=build_script({"map": specs["map"]}, small),
     ))
 
 

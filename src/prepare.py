@@ -30,9 +30,9 @@ def load_wealth():
     zones["year"] = zones["year"].astype(int)
     zones["czone"] = zones["czone"].astype(int)
 
-    national = tables["ineq_country"][["year", "median"]].copy()
+    national = tables["ineq_country"][["year", "median", "gini", "top10"]].copy()
     national["year"] = national["year"].astype(int)
-    national = national.rename(columns={"median": "national_median"})
+    national = national.rename(columns={column: f"national_{column}" for column in ["median", "gini", "top10"]})
     return zones, national
 
 
@@ -65,7 +65,7 @@ def load_names():
 def build_table(zones, national, names):
     """Join everything and calculate relative wealth (national median = 100)."""
     # validate="many_to_one" stops the script if a join would duplicate rows.
-    table = zones.merge(national, on="year", how="left", validate="many_to_one")
+    table = zones.merge(national[["year", "national_median"]], on="year", how="left", validate="many_to_one")
     table = table.merge(names, on="czone", how="left", validate="many_to_one")
     table["relative_wealth"] = table["median"] / table["national_median"] * 100
 
@@ -92,6 +92,7 @@ def main():
     zones, national = load_wealth()
     table = build_table(zones, national, load_names())
     table.to_csv(PROCESSED / "wealth_by_zone.csv", index=False)
+    national.to_csv(PROCESSED / "national.csv", index=False)
 
     # Four decimal places is about 11 meters, plenty for a national map.
     build_boundaries().to_file(
