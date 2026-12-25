@@ -273,7 +273,7 @@ PAGE = """<!DOCTYPE html>
   .vega-bind select {{ font: inherit; padding: 6px; max-width: 240px; }}
 
   /* Let taps reach the map through the tooltip. */
-  svg text {{ user-select: none; -webkit-user-select: none; }}  /* no blue highlight on double-clicks */
+  .vega-embed {{ user-select: none; -webkit-user-select: none; }}  /* no blue highlight on double-clicks */
   #vg-tooltip-element {{ pointer-events: none; }}
   /* On touchscreens a tooltip can get stuck; the values are above the trend. */
   @media (hover: none) {{ #vg-tooltip-element {{ display: none; }} }}
@@ -337,7 +337,7 @@ SLIDE_PAGE = """<!DOCTYPE html>
   .vega-bindings {{ padding: 0 26px; }}  /* lines up with the map */
   .vega-bind label {{ display: flex; align-items: center; gap: 10px; min-height: 44px; }}
   .vega-bind input[type=range] {{ flex: 1; max-width: 320px; height: 32px; accent-color: {accent}; }}
-  svg text {{ user-select: none; -webkit-user-select: none; }}  /* no blue highlight on double-clicks */
+  .vega-embed {{ user-select: none; -webkit-user-select: none; }}  /* no blue highlight on double-clicks */
   #vg-tooltip-element {{ pointer-events: none; }}
   @media (hover: none) {{ #vg-tooltip-element {{ display: none; }} }}
 </style>
