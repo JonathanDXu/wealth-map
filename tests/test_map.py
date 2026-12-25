@@ -34,6 +34,14 @@ def test_page_is_small_enough():
     assert build_map.SLIDE.stat().st_size < 1_000_000
 
 
+def test_the_selected_zone_cannot_be_cleared():
+    """Clearing it would draw all 741 names on top of each other."""
+    page = build_map.build_slide_chart(build_map.alt.InlineData(values=[]))
+    zone = next(param for param in page.to_dict()["params"] if param["name"] == "zone")
+    assert zone["select"]["clear"] is False
+    assert '"empty": false' in page.to_json()
+
+
 def test_every_outer_ring_is_clockwise(features):
     for feature in features:
         shape = feature["geometry"]

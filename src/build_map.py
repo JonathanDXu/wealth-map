@@ -56,9 +56,15 @@ def build_trend_data(table):
 # --- The chart ---------------------------------------------------------------
 
 def select_zone(**options):
-    """Clicking a zone selects it. Houston is selected first."""
+    """Clicking a zone selects it. Houston is selected first.
+
+    By default a double-click clears the selection, and an empty selection means
+    "every zone", which would draw 741 names on top of each other. clear=False and
+    empty=False turn both off.
+    """
     return alt.selection_point(
-        name="zone", fields=["czone"], value=[{"czone": HOUSTON}], on="click", toggle=False, **options
+        name="zone", fields=["czone"], value=[{"czone": HOUSTON}], on="click", toggle=False,
+        clear=False, empty=False, **options
     )
 
 
@@ -88,7 +94,7 @@ def build_map(map_data, zone, small, legend_width):
     colors = (
         # invalid="show" keeps zones without data on the map. Their gray is set in
         # configure_scale below.
-        base.mark_geoshape(stroke="white", strokeWidth=0.3, invalid="show")
+        base.mark_geoshape(stroke="white", strokeWidth=0.1 if small else 0.15, invalid="show")
         .encode(
             color=alt.Color(
                 "relative:Q", scale=COLOR_SCALE,
@@ -111,9 +117,9 @@ def build_map(map_data, zone, small, legend_width):
     )
     # A white line under the black one keeps the outline visible on dark green.
     selected_shape = base.transform_filter(zone)
-    halo = selected_shape.mark_geoshape(filled=False, stroke="white", strokeWidth=3 if small else 5)
+    halo = selected_shape.mark_geoshape(filled=False, stroke="white", strokeWidth=2.4 if small else 2.5)
     outline = selected_shape.mark_geoshape(
-        filled=False, stroke=TEXT, strokeWidth=1.2 if small else 2
+        filled=False, stroke=TEXT, strokeWidth=1
     )
     # The selected zone's values in words, because touchscreens have no tooltips.
     selected_values = selected_shape.transform_calculate(
@@ -267,6 +273,7 @@ PAGE = """<!DOCTYPE html>
   .vega-bind select {{ font: inherit; padding: 6px; max-width: 240px; }}
 
   /* Let taps reach the map through the tooltip. */
+  svg text {{ user-select: none; -webkit-user-select: none; }}  /* no blue highlight on double-clicks */
   #vg-tooltip-element {{ pointer-events: none; }}
   /* On touchscreens a tooltip can get stuck; the values are above the trend. */
   @media (hover: none) {{ #vg-tooltip-element {{ display: none; }} }}
@@ -330,6 +337,7 @@ SLIDE_PAGE = """<!DOCTYPE html>
   .vega-bindings {{ padding: 0 26px; }}  /* lines up with the map */
   .vega-bind label {{ display: flex; align-items: center; gap: 10px; min-height: 44px; }}
   .vega-bind input[type=range] {{ flex: 1; max-width: 320px; height: 32px; accent-color: {accent}; }}
+  svg text {{ user-select: none; -webkit-user-select: none; }}  /* no blue highlight on double-clicks */
   #vg-tooltip-element {{ pointer-events: none; }}
   @media (hover: none) {{ #vg-tooltip-element {{ display: none; }} }}
 </style>
