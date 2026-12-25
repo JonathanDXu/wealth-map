@@ -22,12 +22,13 @@ FIGURES = PROJECT / "figures"
 FEW_RECORDS = 1000  # chosen before looking at the biggest movers
 
 TEXT, MUTED, GRID = "#191919", "#666666", "#e3e3e3"
-BLUE, ORANGE, DOTS, NO_DATA = "#257de0", "#d9591a", "#7d8a99", "#b5b5b5"
+DARK_GREEN, GREEN, LIME, GOLD = "#14532D", "#15803D", "#84CC16", "#EAB308"
+DOTS, NO_DATA = "#7d8a99", "#b5b5b5"
 
-# Orange is below the national median, pale gray is equal to it, blue is above.
-COLORS = LinearSegmentedColormap.from_list(
-    "wealth", ["#8f3200", "#e8682a", "#f6b892", "#efefef", "#9dc8f7", "#257de0", "#0e3d7e"]
-)
+# "Dark Forest to Sunny Gold": dark green is poorest and bright yellow is richest.
+# The national median sits halfway, where dark green turns to lime.
+COLOR_STEPS = ["#0D2C1A", DARK_GREEN, GREEN, LIME, GOLD, "#FDE047"]
+COLORS = LinearSegmentedColormap.from_list("wealth", COLOR_STEPS)
 SCALE = TwoSlopeNorm(vmin=40, vcenter=100, vmax=200)
 
 SOURCE = "Source: GEOWEALTH-US (Suss, Kemeny and Connor, 2024). Wealth is estimated by a model, not observed."
@@ -124,7 +125,7 @@ def draw_maps(table, shapes):
 def draw_distributions(table, results):
     figure, axes = plt.subplots(figsize=(10, 7))
     figure.subplots_adjust(left=0.08, right=0.88, top=0.84, bottom=0.17)
-    sns.boxplot(table, x="year", y="relative_wealth", ax=axes, color="#9dc8f7", width=0.5,
+    sns.boxplot(table, x="year", y="relative_wealth", ax=axes, color=LIME, width=0.5,
                 linecolor=TEXT, linewidth=1.1, whis=(5, 95),
                 flierprops={"marker": "o", "markersize": 2.5, "markerfacecolor": DOTS,
                             "markeredgecolor": "none", "alpha": 0.6})
@@ -152,7 +153,7 @@ def draw_persistence(pairs, results):
     figure, axes = plt.subplots(figsize=(9, 9.4))
     figure.subplots_adjust(left=0.09, right=0.95, top=0.86, bottom=0.13)
     sns.scatterplot(pairs, x="relative_wealth_start", y="relative_wealth_end", ax=axes,
-                    color=BLUE, s=26, alpha=0.45, edgecolor="white", linewidth=0.4)
+                    color=GREEN, s=26, alpha=0.45, edgecolor="white", linewidth=0.4)
     limits = (17, 420)
     axes.plot(limits, limits, color=MUTED, linewidth=1.5, linestyle=(0, (5, 3)), zorder=0)
     axes.text(262, 285, "Same in both years", rotation=45, fontsize=9, color=MUTED,
@@ -167,7 +168,7 @@ def draw_persistence(pairs, results):
 
     labeled = pairs[pairs["name"].isin(LABELED_ZONES)]
     axes.scatter(labeled["relative_wealth_start"], labeled["relative_wealth_end"], s=48,
-                 color=ORANGE, edgecolor="white", linewidth=1.2, zorder=3)
+                 color=GOLD, edgecolor=TEXT, linewidth=1.2, zorder=3)
     for zone in labeled.itertuples():
         text = axes.annotate(zone.name, (zone.relative_wealth_start, zone.relative_wealth_end),
                              xytext=(7, 5), textcoords="offset points", fontsize=10, zorder=4)
@@ -207,7 +208,7 @@ def draw_movers(pairs):
 
     # Leave a gap between the declines (bottom) and the gains (top).
     height = movers.index + np.where(movers["change"] > 0, 1, 0)
-    colors = np.where(movers["change"] > 0, BLUE, ORANGE)
+    colors = np.where(movers["change"] > 0, GOLD, DARK_GREEN)
 
     figure, axes = plt.subplots(figsize=(10, 9))
     figure.subplots_adjust(left=0.27, right=0.94, top=0.85, bottom=0.14)
@@ -216,7 +217,7 @@ def draw_movers(pairs):
     axes.scatter(movers["relative_wealth_start"], height, s=55, color="white",
                  edgecolor=colors, linewidth=1.8, zorder=3)
     axes.scatter(movers["relative_wealth_end"], height, s=70, color=colors,
-                 edgecolor="white", linewidth=1.2, zorder=3)
+                 edgecolor=TEXT, linewidth=0.8, zorder=3)
     for y, end, change in zip(height, movers["relative_wealth_end"], movers["change"]):
         side = 1 if change > 0 else -1
         axes.annotate(f"{change:+.0f}".replace("-", "\N{MINUS SIGN}"), (end, y), xytext=(9 * side, 0), fontsize=9.5,
