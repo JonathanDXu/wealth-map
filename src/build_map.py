@@ -293,19 +293,21 @@ def build_findings(results):
     spread = {year: get_estimate(results, "spread", year, year) for year in (1980, 2020)}
     return f"""
 <h2>What the data shows</h2>
-<h3>A place's 1960 rank only partly predicts its 2020 rank</h3>
+<div class="columns three">
+<div><h3>A place's 1960 rank only partly predicts its 2020 rank</h3>
 <p>The rank correlation is {signed(persistence)}, where 1 would mean the same order in both years.
-<span class="limit">Limit: error in the estimates tends to make this link look weaker than it was.</span></p>
-<h3>Poorer places gained ground on average</h3>
+<span class="limit">Limit: error in the estimates tends to make this link look weaker than it was.</span></p></div>
+<div><h3>Poorer places gained ground on average</h3>
 <p>Zones that started 10% higher in 1960 grew about {abs(slope_1960) * 10:.0f}% less by 2020, relative to the
 nation (β = {signed(slope_1960)}).
 <span class="limit">Limit: random error in the 1960 estimates can create this pattern by itself.
-Starting from 1970, the link is weaker (β = {signed(slope_1970)}).</span></p>
-<h3>Even so, places have spread further apart since 1980</h3>
+Starting from 1970, the link is weaker (β = {signed(slope_1970)}).</span></p></div>
+<div><h3>Even so, places have spread further apart since 1980</h3>
 <p>The spread (the standard deviation of the log of relative wealth) rose from {signed(spread[1980])} in 1980 to
 {signed(spread[2020])} in 2020. Both can be true: old gaps shrank, but places also rose or fell for reasons
 their starting point doesn't predict, and that opened new gaps.
-<span class="limit">Limit: estimation error adds to the spread.</span></p>
+<span class="limit">Limit: estimation error adds to the spread.</span></p></div>
+</div>
 """
 
 
@@ -380,10 +382,10 @@ PAGE = """<!DOCTYPE html>
 {libraries}
 <style>
   body {{ margin: 0; background: white; color: #191919; font: 16px/1.55 system-ui, "Segoe UI", Arial, sans-serif; }}
-  main {{ max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }}
+  main {{ max-width: 960px; margin: 0 auto; padding: 24px 16px 24px; }}
   h1 {{ font-size: 1.9rem; line-height: 1.2; margin: 0 0 8px; }}
-  h2 {{ font-size: 1.3rem; margin: 40px 0 8px; }}
-  h3 {{ font-size: 1.05rem; margin: 20px 0 4px; }}
+  h2 {{ font-size: 1.3rem; margin: 28px 0 8px; }}
+  h3 {{ font-size: 1.05rem; margin: 0 0 4px; }}
   p {{ margin: 0 0 12px; max-width: 70ch; }}
   .limit, .note {{ color: #595959; }}
   .limit {{ display: block; margin-top: 4px; }}
@@ -412,8 +414,12 @@ PAGE = """<!DOCTYPE html>
   .terms {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px 32px; margin-top: 18px; font-size: 14px; color: #595959; }}
   .terms p {{ margin: 0; }}
   .terms strong {{ color: #191919; }}
+  .columns {{ display: grid; gap: 0 32px; font-size: 15px; }}
+  .columns h3 {{ line-height: 1.35; }}
+  .three {{ grid-template-columns: repeat(3, 1fr); }}
+  .two {{ grid-template-columns: 1.35fr 1fr; }}
   @media (max-width: 760px) {{
-    .choices, .pair, .terms {{ grid-template-columns: 1fr; }}
+    .choices, .pair, .terms, .columns {{ grid-template-columns: 1fr; }}
     .pair p {{ min-height: 0; }}
     .figures {{ grid-template-columns: repeat(2, 1fr); }}
     #trend {{ height: 270px; }}
@@ -462,14 +468,16 @@ same) towards 1 (one household has everything).</p>
 households.</p>
 </div>
 {findings}
-<h2>Methods and limits</h2>
+<div class="columns two">
+<div><h2>Methods and limits</h2>
 <p>Each area is a commuting zone, a group of counties where people live and work, named after its largest place.
 Wealth means household net worth. The map uses 1990 commuting zones, and the findings count every zone equally.</p>
 <p>Wealth here is <strong>estimated by a model, not observed</strong>. Values for 1960 to 1980 rely on models
 built from survey data collected from 1989 onward. Small zones have few survey records, so their estimates are
 noisier, and some neighboring zones share one estimate because the census reports them together. These are
 patterns, not evidence of what caused them.</p>
-<h2>Source</h2>
+</div>
+<div><h2>Source</h2>
 <p>Suss, J., Kemeny, T. and Connor, D. S. (2024). GEOWEALTH-US: Spatial wealth inequality data for the United
 States, 1960–2020. <em>Scientific Data</em>, 11, 253.
 <a href="https://doi.org/10.1038/s41597-024-03059-9">doi.org/10.1038/s41597-024-03059-9</a>.
@@ -477,7 +485,8 @@ Zone names: USDA Economic Research Service.</p>
 <p>The estimates and boundaries come from the authors'
 <a href="https://github.com/jhsuss/wealth-inequality">GitHub repository</a>, shared under the
 <a href="https://www.gnu.org/licenses/gpl-3.0.html">GPL-3.0 license</a>. For this page, relative wealth was
-calculated from them and the boundaries were simplified.</p>
+calculated from them and the boundaries were simplified.</p></div>
+</div>
 </main>
 <script>
 {script}
