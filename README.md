@@ -4,7 +4,7 @@ Which U.S. labor markets kept up with national wealth from 1960 to 2020, and whi
 
 ![Maps of relative wealth in 1960, 1980, 2000 and 2020](figures/1_maps.png)
 
-Open `output/wealth_map.html` in a browser for the interactive page. It needs an internet connection. You can:
+**[Open the interactive map](https://jonathandxu.github.io/projects/wealth-map.html)**, or open `output/wealth_map.html` in a browser. It needs an internet connection. You can:
 
 - play the years from 1960 to 2020
 - find an area by name, and compare it with a second one
@@ -92,5 +92,6 @@ Suss, J., Kemeny, T. and Connor, D. S. (2024). GEOWEALTH-US: Spatial wealth ineq
 - **Official archive:** the authors also publish the data at [ICPSR](https://doi.org/10.3886/E192306). Its terms were not checked for this project, which doesn't use that copy.
 - **Zone names:** USDA Economic Research Service, a U.S. government source.
 - **Article:** CC BY 4.0.
+- **This project:** shared under the [GPL-3.0 license](LICENSE), the same license as the authors' repository.
 
 This project was built in Python, with a small JavaScript file for the page controls.
