@@ -2,14 +2,18 @@
 
 Which U.S. labor markets kept up with national wealth from 1960 to 2020, and which fell behind?
 
+This project maps the wealth of 741 local labor markets in each census year from 1960 to 2020, measures how much their order changed, and presents the results in an interactive page.
+
 ![Maps of relative wealth in 1960, 1980, 2000 and 2020](figures/1_maps.png)
 
-**[Open the interactive map](https://jonathandxu.github.io/projects/wealth-map.html)**, or open `output/wealth_map.html` in a browser. It needs an internet connection. You can:
+## The interactive map
 
-- play the years from 1960 to 2020
-- find an area by name, and compare it with a second one
-- switch the map between relative wealth, change since 1960, the Gini index and the share held by the richest 10%
-- see every area in 1960 against any later year, linked to the map
+The **[interactive map](https://jonathandxu.github.io/projects/wealth-map.html)** is online, and the same page is in `output/wealth_map.html`. It loads its chart library from the internet. It has:
+
+- a play button and slider that move through the years from 1960 to 2020
+- a search for any area, with a second area for comparison
+- four views: relative wealth, change since 1960, the Gini index and the share held by the richest 10%
+- a scatter plot of every area in 1960 against the chosen year, linked to the map
 
 ## What the data shows
 
@@ -44,18 +48,18 @@ The last two can both be true: old gaps shrank, while places rose or fell for re
 - The intervals leave out error in the wealth model and similarity between neighboring zones, so the real uncertainty is larger.
 - The main results count every zone equally, whatever its population.
 
-## Rerun everything
+## Reproducing the results
 
-### 1. Download the raw data
+### Raw data
 
-The raw files are not stored in Git. Download them into `data/raw/`:
+The raw files are not stored in Git. The code reads them from `data/raw/`, and they come from two places:
 
-- From the [GEOWEALTH-US repository](https://github.com/jhsuss/wealth-inequality): `data/wealth_inequality.Rdata`, and `cz1990.shp`, `cz1990.shx`, `cz1990.dbf`, `cz1990.prj` and `cz1990.qpj` from `shapefiles/`
-- From the [USDA commuting zones page](https://www.ers.usda.gov/data-products/commuting-zones-and-labor-market-areas): the "1980 and 1990 commuting zones and labor market areas" file
+- The [GEOWEALTH-US repository](https://github.com/jhsuss/wealth-inequality): `data/wealth_inequality.Rdata`, and `cz1990.shp`, `cz1990.shx`, `cz1990.dbf`, `cz1990.prj` and `cz1990.qpj` from `shapefiles/`
+- The [USDA commuting zones page](https://www.ers.usda.gov/data-products/commuting-zones-and-labor-market-areas): the "1980 and 1990 commuting zones and labor market areas" file
 
-### 2. Set up Python
+### Python environment
 
-You need [Anaconda or Miniconda](https://www.anaconda.com/download). In Anaconda Prompt, from this folder, run:
+The project runs in a conda environment from [Anaconda or Miniconda](https://www.anaconda.com/download), created with:
 
 ```text
 conda create -n wealth-map --override-channels -c defaults python=3.14 pandas=3.0.6 numpy=2.5.4 geopandas=1.2.0 shapely=2.1.2 scipy=1.18.1 matplotlib=3.11.2 seaborn=0.13.2 altair=6.3.0 pytest=9.1.1 xlrd=2.0.2 pip
@@ -63,9 +67,11 @@ conda activate wealth-map
 python -m pip install rdata==1.1.0
 ```
 
-`requirements.txt` records the versions used. Install the compiled libraries with conda, as above, rather than with `pip install -r requirements.txt`: on some Windows computers, Application Control blocks the pip versions of Altair's dependencies.
+`requirements.txt` records the versions used. The compiled libraries come from conda rather than pip because Application Control on some Windows computers blocks the pip versions of Altair's dependencies.
 
-### 3. Run the steps in order
+### Steps
+
+Each script uses the files saved by the ones before it, and the tests check the finished data, results and map:
 
 ```text
 python src/prepare.py
@@ -80,7 +86,7 @@ python -m pytest
 | `prepare.py` | `data/processed/wealth_by_zone.csv`, `national.csv` and `zones.geojson` |
 | `analyze.py` | `data/processed/results.csv` |
 | `figures.py` | Four figures in `figures/`, each as PNG and SVG |
-| `build_map.py` | `output/wealth_map.html`, and `output/wealth_map_slide.html`, a map-only version to show inside another page |
+| `build_map.py` | `output/wealth_map.html`, and `output/wealth_map_slide.html`, a map-only version that appears on my website |
 
 Altair draws the charts. `src/controls.js` holds the JavaScript for the search, slider and play button, and `build_map.py` copies it into the pages.
 
